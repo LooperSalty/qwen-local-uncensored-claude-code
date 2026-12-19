@@ -243,7 +243,10 @@ def count_tokens(body):
 
 def generate_response(body):
     body = S.hoist_system_messages(body)  # see server.hoist_system_messages
-    if BROWSER_MODE:
+    compaction = S.looks_like_compaction(body)
+    if compaction:
+        body = S.optimize_for_compaction(body)
+    elif BROWSER_MODE:
         body = S.optimize_for_browser(body)
     elif CODE_MODE_ENABLED and S.looks_like_code_session(body):
         body = S.optimize_for_code(body)
@@ -255,6 +258,11 @@ def generate_response(body):
 
     base_messages = convert_messages_openai(body)
     messages = inject_tools_as_text(base_messages, llm_tools)
+    if compaction:
+        context_limit = int(os.environ.get("CCL_CONTEXT_LENGTH", "16384"))
+        budget = max(1024, context_limit - max_tokens - 512)
+        messages, _ = S.fit_compaction(
+            messages, lambda turns: count_tokens({"messages": turns}), budget)
 
     if llm_tools:
         names = [t["function"]["name"] for t in llm_tools[:5]]

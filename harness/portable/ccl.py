@@ -521,6 +521,7 @@ def start_servers(cfg, log_path=None):
         penv["LLAMA_SERVER_URL"] = f"http://127.0.0.1:{LLAMA_PORT}"
         penv["CCL_MODEL_NAME"] = f"{cfg['model_name']} [{cfg['quant']}]"
         penv["CCL_PORT"] = str(PROXY_PORT)
+        penv["CCL_CONTEXT_LENGTH"] = str(cfg["ctx"])
         print(f"Starting Anthropic proxy on :{PROXY_PORT}...")
         proxy_proc = subprocess.Popen(proxy_cmd, env=penv, stdout=out, stderr=out)
 
@@ -553,6 +554,9 @@ def local_claude_env(model=None):
     cenv = dict(os.environ)
     cenv["ANTHROPIC_BASE_URL"] = PROXY_URL
     cenv["ANTHROPIC_API_KEY"] = kg.LOCAL_KEY
+    # Local models have much smaller context windows than hosted Claude.  Do not
+    # inherit the user's potentially very large hosted-model output reservation.
+    cenv["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = "2048"
     if model:
         alias = kg.local_model_alias(model)
         for k in ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
@@ -568,7 +572,10 @@ def local_claude_env(model=None):
 
 def cmd_run(args):
     cfg = load_config()
-    llama_proc, proxy_proc = start_servers(cfg)
+    # Backend output must never share Claude's interactive terminal: it can
+    # overwrite the prompt while the user is typing. Keep it for diagnostics.
+    log_path = None if args.no_claude else os.path.join(home(), "local-server.log")
+    llama_proc, proxy_proc = start_servers(cfg, log_path=log_path)
     try:
         if args.no_claude:
             print(f"Servers running. ANTHROPIC_BASE_URL={PROXY_URL} "
@@ -587,7 +594,10 @@ def cmd_run(args):
         label = f"{cfg['model_name']} [{cfg['quant']}]"
         print(f"Launching Claude Code ({label}, 100% local)\n")
         cenv = local_claude_env(label)
-        subprocess.call([claude, "--model", cenv["ANTHROPIC_MODEL"]], env=cenv)
+        # Keep global plugins, hooks and their prompts out of the small local
+        # context; in particular, relay hooks can otherwise compact in a loop.
+        subprocess.call([claude, "--bare", "--setting-sources", "", "--model",
+                         cenv["ANTHROPIC_MODEL"]], env=cenv)
         proxy_proc.terminate()
     finally:
         llama_proc.terminate()
