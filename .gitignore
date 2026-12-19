@@ -1,0 +1,41 @@
+# Poids du modèle et binaires llama.cpp : à télécharger séparément (voir README)
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+qwen4-local/model/*
+!qwen4-local/model/.gitkeep
+qwen4-local/llama.cpp/*
+!qwen4-local/llama.cpp/.gitkeep
+
+# État local généré à l'exécution
+qwen4-local/claude-config/
+qwen4-local/sessions/*.pid
+qwen4-local/logs/*
+!qwen4-local/logs/.gitkeep
+qwen4-local/sessions/*
+!qwen4-local/sessions/.gitkeep
+qwen4-local/last-project.txt
+*.log
+*.pid
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+credentials*.json
+.claude/
+.claude.json
+
+# Divers
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+node_modules/
+.DS_Store
+*.part
+*.tmp
