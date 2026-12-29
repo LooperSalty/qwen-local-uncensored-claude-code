@@ -39,3 +39,7 @@ node_modules/
 .DS_Store
 *.part
 *.tmp
+
+# Binaires compilés localement
+/QwenLocal.exe
+installer/Tests.exe
