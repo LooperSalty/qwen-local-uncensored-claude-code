@@ -22,6 +22,7 @@ internal sealed class Model
     internal readonly int Budget, Context;
     internal readonly Asset[] Files;
     internal bool IsQwen4 => Id == "qwen4-35b-local";
+    internal bool SupportsCode => Context >= 8192;
     internal long Size => Files.Sum(f => f.Size);
     internal Model(string id, string title, int budget, int context, params Asset[] files)
     {

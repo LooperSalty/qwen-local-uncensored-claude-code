@@ -9,7 +9,11 @@ try {
     $refs = 'mscorlib','System','System.Core','System.Windows.Forms','System.Drawing','System.IO.Compression','System.IO.Compression.FileSystem' |
         ForEach-Object { "/reference:$fx\$_.dll" }
     $flags = '/nologo','/nostdlib+','/deterministic+','/optimize+','/platform:x64','/codepage:65001','/warnaserror+'
-    $src = 'Catalog.cs','Install.cs','Host.cs'
+    $src = 'Catalog.cs','Install.cs','Host.cs','Harness.cs'
+    $flags += '/reference:' + $fx + '\Microsoft.CSharp.dll'
+    $flags += '/resource:../harness/portable/portable_server.py,portable_server.py',
+              '/resource:../harness/proxy/server.py,server.py',
+              '/resource:../harness/LICENSE,LICENSE'
     if ($Tests) {
         & dotnet $compiler @flags @refs /target:exe /out:Tests.exe @src Tests.cs
     } else {

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Diagnostics;
 
 internal static class Tests
 {
@@ -13,6 +14,7 @@ internal static class Tests
         if (!ok) throw new Exception(name);
         Console.WriteLine("OK " + name);
     }
+    [STAThread]
     static int Main(string[] args)
     {
         try { Run(args); return 0; }
@@ -37,7 +39,26 @@ internal static class Tests
         var token = CancellationToken.None;
         var sample = new Install(@"C:\Test space", "NVIDIA", q4, token, (s,n)=>{});
         using (var h = new Host(sample)) Check(h.Arguments(1234).Contains("--lora \"") && h.Arguments(1234).Contains("--host 127.0.0.1"), "LoRA and loopback");
+        Check(models.Count(m => m.SupportsCode) == 8 && !models[1].SupportsCode && models[2].SupportsCode, "coding context");
+        Check(new[] {"portable_server.py", "server.py", "LICENSE"}.All(
+            name => typeof(Harness).Assembly.GetManifestResourceInfo(name) != null), "embedded harness");
+        WithTempFolder(home => {
+            string desktop = Directory.CreateDirectory(Path.Combine(home, "Test Desktop")).FullName;
+            string source = typeof(Tests).Assembly.Location;
+            Harness.InstallShortcut(home, desktop, source);
+            string installed = Path.Combine(home, "QwenLocal.exe");
+            Harness.InstallShortcut(home, desktop, installed);
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
+            dynamic link = shell.CreateShortcut(Path.Combine(desktop, "Code with Local AI.lnk"));
+            Check(File.Exists(installed) && link.TargetPath == installed && link.Arguments == "--code" &&
+                link.WorkingDirectory == home, "persistent English desktop shortcut");
+        });
         if (args.Length == 0) return;
+        if (args[0] == "harness")
+        {
+            WithTempFolder(home => TestHarness(home, args[1], models.Single(m => m.Id == args[2])));
+            return;
+        }
         if (args[0] == "list") { foreach (var a in assets) Console.WriteLine(a.Url + " " + a.Size + " " + a.Hash); return; }
         string root = Path.GetFullPath(args[0]);
         var plan = new Install(root, args[1], args.Length > 2 && args[2] == "q4" ? q4 : models[0], token, (s,n) => {if(n == 0 || n == 100) Console.WriteLine(s);});
@@ -72,6 +93,50 @@ internal static class Tests
                 using (var response = web.GetResponse())
                 using (var reader = new StreamReader(response.GetResponseStream()))
                     Check(reader.ReadToEnd().Contains("<html"), "Web UI");
+            }
+        }
+    }
+
+    static void WithTempFolder(Action<string> test)
+    {
+        string home = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "Qwen Local " + Guid.NewGuid())).FullName;
+        try { test(home); }
+        finally { Directory.Delete(home, true); }
+    }
+
+    static void TestHarness(string home, string backend, Model model)
+    {
+        var uri = new Uri(backend);
+        Check(uri.IsLoopback && uri.Scheme == "http", "local backend");
+        var token = CancellationToken.None;
+        string project = Directory.CreateDirectory(Path.Combine(home, "Test project")).FullName;
+        using (var harness = new Harness(home, model))
+        {
+            harness.Prepare(token, (s,n) => Console.WriteLine(s));
+            harness.Start(backend, token);
+            using (var client = new WebClient { Proxy = null })
+            {
+                string health = client.DownloadString(harness.Url + "/health");
+                Check(health.Contains(model.Id) && health.Contains(backend) && health.Contains("\"llama_server_up\": true"), "proxy health");
+            }
+            var cli = harness.Claude(project);
+            var env = cli.EnvironmentVariables;
+            Check(env["ANTHROPIC_BASE_URL"] == harness.Url && env["ANTHROPIC_API_KEY"] == null &&
+                env["CLAUDE_CODE_OAUTH_TOKEN"] == null && env["ANTHROPIC_MODEL"] == model.Id &&
+                env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == model.Context.ToString() &&
+                cli.WorkingDirectory == project && !cli.Arguments.Contains("bypass"), "isolated Claude Code");
+            string marker = "LOCAL-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            File.WriteAllText(Path.Combine(project, "sample.txt"), marker);
+            cli.Arguments += " --no-session-persistence --max-turns 3 --tools Read --allowedTools Read -p \"Use the Read tool to read sample.txt in the current directory and reply with its exact contents.\"";
+            cli.CreateNoWindow = cli.RedirectStandardOutput = cli.RedirectStandardError = cli.RedirectStandardInput = true;
+            using (var p = Process.Start(cli))
+            {
+                p.StandardInput.Close();
+                var output = p.StandardOutput.ReadToEndAsync();
+                var errors = p.StandardError.ReadToEndAsync();
+                if (!p.WaitForExit(180000)) { p.Kill(); throw new TimeoutException("Claude Code"); }
+                Console.WriteLine(output.Result + errors.Result);
+                Check(p.ExitCode == 0 && output.Result.Contains(marker), "Claude Code local Read tool");
             }
         }
     }

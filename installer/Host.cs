@@ -117,32 +117,6 @@ internal sealed class Host : IDisposable
         throw new Exception("Le serveur s’est arrêté. Essaie un modèle plus petit ou le mode CPU.\nJournal\n" + Log);
     }
 
-    internal void Claude(string project)
-    {
-        string bin = Environment.ExpandEnvironmentVariables(@"%USERPROFILE%\.local\bin");
-        var paths = new[] { bin }.Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'));
-        string cli = paths.Where(Path.IsPathRooted).Select(p => Path.Combine(p, "claude.exe")).FirstOrDefault(File.Exists);
-        if (cli == null) throw new Exception("Claude Code natif (claude.exe) est facultatif. Installe-le pour utiliser ce bouton.");
-        string config = Directory.CreateDirectory(Path.Combine(Plan.Root, "claude-config")).FullName;
-        var info = new ProcessStartInfo(cli, "--model " + Plan.Choice.Id) { UseShellExecute = false, WorkingDirectory = project };
-        var env = info.EnvironmentVariables;
-        env.Remove("ANTHROPIC_API_KEY");
-        env.Remove("CLAUDE_CODE_OAUTH_TOKEN");
-        env["CLAUDE_CONFIG_DIR"] = config;
-        env["ANTHROPIC_BASE_URL"] = Url;
-        env["ANTHROPIC_AUTH_TOKEN"] = "local";
-        foreach (string tier in new[] { "HAIKU", "SONNET", "OPUS", "FABLE" })
-            env["ANTHROPIC_DEFAULT_" + tier + "_MODEL"] = Plan.Choice.Id;
-        env["CLAUDE_CODE_SUBAGENT_MODEL"] = Plan.Choice.Id;
-        env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = Plan.Choice.Context.ToString();
-        env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = (Plan.Choice.Context / 4).ToString();
-        env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1";
-        env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = "0";
-        env["ENABLE_TOOL_SEARCH"] = "false";
-        env["API_TIMEOUT_MS"] = "3000000";
-        Process.Start(info).Dispose();
-    }
-
     public void Dispose()
     {
         if (process != null)

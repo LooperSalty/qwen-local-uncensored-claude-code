@@ -385,12 +385,14 @@ if __name__ == "__main__":
     print("║  Tool use: our hardened parser · Vision: mmproj  ║")
     print("╚══════════════════════════════════════════════════╝")
     print(f"Backend llama-server: {LLAMA_URL}")
+    httpd = HTTPServer(("127.0.0.1", PORT), AnthropicHandler)
+    PORT = httpd.server_port  # CCL_PORT=0 lets Windows allocate a free port.
     print(f"Serving Anthropic Messages API on http://localhost:{PORT}")
     print("Claude Code config:")
     print(f"  ANTHROPIC_BASE_URL=http://localhost:{PORT}")
     print("  ANTHROPIC_API_KEY=sk-local")
     print()
-    httpd = HTTPServer(("127.0.0.1", PORT), AnthropicHandler)
+    print(f"CCL_READY={PORT}", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

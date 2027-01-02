@@ -40,6 +40,5 @@ node_modules/
 *.part
 *.tmp
 
-# Binaires compilés localement
-/QwenLocal.exe
+# Seul le lanceur Windows est distribué avec les sources
 installer/Tests.exe

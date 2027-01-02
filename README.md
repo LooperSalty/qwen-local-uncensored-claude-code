@@ -1,26 +1,37 @@
 # Qwen Local pour Windows
 
-L’application installe un modèle de code et ouvre une discussion dans le navigateur.
+L’application installe un modèle local et le relie à Claude Code via le harnais `claude-code-local`.
+La discussion dans le navigateur reste disponible séparément.
 Elle propose dix modèles, dont [Qwen4 35B Uncensored avec Repair LoRA](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF).
 Cette variante communautaire de [Qwen4](https://huggingface.co/Qwen/Qwen4-35B-A3B) peut encore refuser des requêtes.
 
 ## Utiliser l’application
 
-Windows 10 ou 11 x64 avec .NET Framework 4.8 et un pilote graphique récent. Le dépôt contient les sources.
-Pour créer `QwenLocal.exe`, installe le [SDK .NET 8 ou plus récent](https://dotnet.microsoft.com/download) sur le PC de compilation.
-Depuis la racine du dépôt, lance cette commande dans PowerShell.
+[Télécharger QwenLocal.exe pour Windows x64](https://github.com/LooperSalty/qwen-local-uncensored-claude-code/raw/refs/heads/main/QwenLocal.exe)
 
-```powershell
-.\installer\build.ps1
-```
+Windows 10 ou 11 x64 avec .NET Framework 4.8 et un pilote graphique récent. L’EXE est non signé.
+Pour le mode code, prévois WinGet ou installe au préalable Python 3.10+ et [Claude Code natif](https://code.claude.com/docs/en/setup).
 
-Le fichier `QwenLocal.exe` produit à la racine est autonome sur ces systèmes. Il suffit de le copier sur le PC cible.
-Il n’est pas signé. Windows peut afficher un avertissement.
+1. Ouvre **QwenLocal.exe**. Choisis l’accélération, un modèle avec au moins 8 192 tokens de contexte et un dossier d’installation.
+2. Clique sur **Installer et coder avec Claude Code** ou **Coder avec Claude Code**, puis sélectionne le dossier de ton projet.
+3. Le lanceur installe les dépendances manquantes via WinGet (`Python.Python.3.12` et `Anthropic.ClaudeCode`), vérifie le moteur et les poids en SHA-256, puis ouvre Claude Code dans ton projet.
+4. Garde la fenêtre Qwen Local ouverte pendant la session. Au prochain lancement, utilise **Code with Local AI** sur le Bureau pour choisir directement ton projet avec le dernier modèle de code. Annule le choix du projet pour changer de modèle.
 
-1. Ouvre **QwenLocal.exe**. L’application propose NVIDIA avec CUDA 13.5, AMD avec Vulkan ou le CPU.
-2. Garde la sélection proposée ou choisis un autre modèle et un disque local.
-3. Clique sur **Installer et lancer**. L’application vérifie le moteur, télécharge les fichiers manquants, contrôle leurs empreintes SHA-256 et ouvre la discussion.
+Le raccourci pointe vers `%LOCALAPPDATA%\QwenLocal\QwenLocal.exe --code`. Tu peux déplacer le fichier téléchargé après installation.
+Le lanceur extrait les modules Python et leur licence dans `%LOCALAPPDATA%\QwenLocal\harness`.
+Il enregistre le choix du mode code dans `coding.txt`, indépendamment de la discussion web.
+Pour recréer le raccourci avec un modèle compatible déjà installé, exécute `.\QwenLocal.exe --install-code`.
 
+### Fonctionnement du harnais
+
+Claude Code appelle le proxy Anthropic local sur un port libre. Le proxy traduit les messages et les appels d’outils pour le serveur llama.cpp.
+Le lanceur utilise une configuration Claude Code séparée, conserve les confirmations d’outils et démarre en [mode minimal](https://code.claude.com/docs/en/cli-reference) (`--bare --setting-sources ""`).
+La limite de réponse est de 2 048 tokens. La fiabilité des outils dépend du modèle.
+Le calcul est local. Le téléchargement des logiciels et des poids nécessite Internet et les commandes exécutées dans ton projet peuvent accéder au réseau.
+
+### Discussion web
+
+Clique sur **Discussion web** pour ouvrir le navigateur sans installer Python ni Claude Code. Les dix modèles sont disponibles dans ce mode.
 Le serveur écoute sur `127.0.0.1`, sur le port 8099 ou un port libre si celui-ci est utilisé.
 L’adresse de l’API compatible OpenAI est affichée dans la fenêtre. **Arrêter** libère la mémoire et permet de changer de modèle.
 Fermer la fenêtre arrête aussi le serveur. Les téléchargements interrompus reprennent au lancement suivant.
@@ -53,9 +64,10 @@ La mémoire réellement utilisable dépend des logiciels ouverts et de la carte.
 Ajoute le moteur [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/releases/tag/b13171) et la place pour décompresser ses archives.
 Les liens, tailles et empreintes sont dans [Catalog.cs](installer/Catalog.cs). Consulte la licence de chaque modèle sur sa fiche.
 
-**Claude Code est facultatif.** La discussion web fonctionne seule. Le bouton Claude Code utilise un `claude.exe` natif déjà installé et un dossier de configuration séparé.
-Il est disponible à partir de 8 192 tokens. Les capacités d’appel d’outils varient selon le modèle.
-L’application conserve les confirmations par défaut de Claude Code. Les scripts historiques ci-dessous ont leurs propres réglages.
+## Compilation et tests
+
+Avec le [SDK .NET 8 ou plus récent](https://dotnet.microsoft.com/download), lance `.\installer\build.ps1` depuis la racine pour reconstruire `QwenLocal.exe`.
+Les scripts du harnais et sa licence sont incorporés à l’EXE pendant la compilation.
 
 Pour vérifier le catalogue, les règles de sélection et les arguments du serveur, lance les tests locaux.
 
@@ -64,13 +76,19 @@ Pour vérifier le catalogue, les règles de sélection et les arguments du serve
 .\installer\Tests.exe
 ```
 
+Pour tester la lecture réelle d’un fichier temporaire par Claude Code, démarre un modèle dans **Discussion web**, puis adapte le port et l’identifiant du modèle dans cette commande.
+
+```powershell
+.\installer\Tests.exe harness http://127.0.0.1:8099 qwen4-35b-local
+```
+
 ## Lancement manuel avec PowerShell et Claude Code
 
 ## Contenu du dépôt
 
 ```
 .
-├── qwen4-local/                  # lanceur principal (Claude Code -> llama-server local)
+├── qwen4-local/                  # lanceur manuel (Claude Code -> llama-server local)
 │   ├── start.ps1                 # lanceur : choix du projet, démarrage du modèle, ouverture de Claude Code
 │   ├── serve.ps1                 # lance llama-server en arrière-plan, l'arrête quand la fenêtre se ferme
 │   ├── common.ps1                # TOUS les réglages (chemins, modèle, contexte, threads, VRAM)
@@ -149,7 +167,7 @@ de l'environnement, limite de sortie fixée à 24000 tokens, taille de contexte 
 
 `harness/` est le fork de [nicedreamzapp/claude-code-local](https://github.com/nicedreamzapp/claude-code-local)
 (licence MIT, copyright Matt Macosko, voir `harness/LICENSE`). Il lance un proxy Anthropic devant `llama-server`
-puis Claude Code, avec les mêmes outils. Le proxy est sur le port 4000 et `llama-server` sur le port 8080 par défaut.
+puis Claude Code, avec les mêmes outils. Avec le script manuel, le proxy est sur le port 4000 et `llama-server` sur le port 8080 par défaut.
 
 ```bat
 harness\claude-local.cmd

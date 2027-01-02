@@ -19,7 +19,7 @@ internal sealed class Install
     readonly CancellationToken cancel;
     readonly Action<string, int> status;
 
-    public Install(string root, string backend, Model choice, CancellationToken token, Action<string,int> progress)
+    public Install(string root, string backend, Model choice, CancellationToken token, Action<string,int> progress, string savedModels = null)
     {
         Root = root;
         Backend = backend;
@@ -32,6 +32,7 @@ internal sealed class Install
         // Réutiliser les poids existants sans modifier l'installation PowerShell.
         foreach (string dir in new[] {
             Models,
+            savedModels ?? Models,
             Environment.ExpandEnvironmentVariables(@"%USERPROFILE%\AI\qwen4-local\model"),
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "qwen4-local", "model") })
             if (choice.Files.All(f => Length(Path.Combine(dir, f.Name)) == f.Size)) { Models = dir; break; }
@@ -77,7 +78,7 @@ internal sealed class Install
     {
         long start = Length(part);
         var req = (HttpWebRequest)WebRequest.Create(a.Url);
-        req.UserAgent = "QwenLocal/1.0";
+        req.UserAgent = "QwenLocal/1.1";
         req.Timeout = req.ReadWriteTimeout = 45000;
         if (start > 0) req.AddRange(start);
         using (cancel.Register(req.Abort))

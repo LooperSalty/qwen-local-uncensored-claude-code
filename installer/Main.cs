@@ -11,12 +11,12 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("Qwen Local")]
 [assembly: AssemblyDescription("Installation et lancement de modèles de code sur Windows")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 internal sealed class MainWindow : Form
 {
     readonly ComboBox gpu = new ComboBox(), models = new ComboBox();
-    readonly Label machine, details, message, folder;
+    readonly Label machine, details, message, folder, hint;
     readonly Button go, browse, stop, claude, recommend;
     readonly ProgressBar bar = new ProgressBar();
     readonly Color accent = Color.FromArgb(0, 98, 91);
@@ -26,23 +26,39 @@ internal sealed class MainWindow : Form
     Hardware hw = new Hardware();
     CancellationTokenSource work;
     Host host;
-    string root;
+    Harness harness;
+    string root, savedModels;
+    string CodingSettings => Path.Combine(home, "coding.txt");
     bool closing;
     string Backend => new[] { "NVIDIA", "AMD", "CPU" }[gpu.SelectedIndex];
     Model Choice => (Model)models.SelectedItem;
     string Settings => Path.Combine(home, "selection.txt");
 
     [STAThread]
-    static void Main()
+    static int Main(string[] args)
     {
         using (var mutex = new Mutex(true, @"Local\QwenLocalLauncher", out bool first))
         {
-            if (!first) { MessageBox.Show("Qwen Local est déjà ouvert."); return; }
+            if (!first) { MessageBox.Show("Qwen Local est déjà ouvert."); return 1; }
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            try { Application.Run(new MainWindow()); }
-            catch (Exception ex) { MessageBox.Show(ex.Message, "Qwen Local"); }
+            bool installOnly = args.Contains("--install-code");
+            try
+            {
+                using (var window = new MainWindow(args.Contains("--code")))
+                {
+                    if (installOnly) window.InstallCode();
+                    else Application.Run(window);
+                }
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                if (!installOnly) MessageBox.Show(ex.Message, "Qwen Local");
+                else Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
         }
     }
 
@@ -67,7 +83,7 @@ internal sealed class MainWindow : Form
         return b;
     }
 
-    internal MainWindow()
+    internal MainWindow(bool code)
     {
         Text = "Qwen Local   /   Modèles de code";
         Font = new Font("Segoe UI", 10);
@@ -105,25 +121,28 @@ internal sealed class MainWindow : Form
         });
         message = TextAt("", 328, 51);
         Place(bar, 28, 383, 584, 9);
-        go = ActionAt("Installer et lancer", 28, 414, 286, Launch, true);
-        claude = ActionAt("Claude Code…", 327, 418, 150, (s,e) => {
-            using (var dialog = new FolderBrowserDialog { Description = "Projet à ouvrir dans Claude Code" })
-                if (dialog.ShowDialog(this) == DialogResult.OK)
-                    try { host.Claude(dialog.SelectedPath); } catch (Exception ex) { Alert(ex.Message); }
-        });
+        claude = ActionAt("Coder avec Claude Code", 28, 414, 286, Launch, true);
+        go = ActionAt("Discussion web", 327, 418, 150, Launch);
         stop = ActionAt("Arrêter", 490, 418, 122, (s,e) => {
             if (work != null) { work.Cancel(); stop.Enabled = false; message.Text = "Arrêt en cours…"; }
             else ResetHost();
         });
-        TextAt("Le serveur reste sur ce PC. Ferme cette fenêtre pour libérer la mémoire.", 480, 47).ForeColor = Color.DimGray;
+        hint = TextAt("", 475, 54);
+        hint.ForeColor = Color.DimGray;
         stop.Enabled = claude.Enabled = false;
         root = home;
         string[] last = Array.Empty<string>();
-        try { if (File.Exists(Settings)) last = File.ReadAllLines(Settings); } catch (IOException) { }
-        if (last.Length == 3 && Directory.Exists(last[0])) root = last[0];
-        string backend = last.Length == 3 ? last[1] : hw.Preferred;
+        try
+        {
+            string file = code && File.Exists(CodingSettings) ? CodingSettings : Settings;
+            if (File.Exists(file)) last = File.ReadAllLines(file);
+            if (File.Exists(CodingSettings)) savedModels = File.ReadAllLines(CodingSettings).ElementAtOrDefault(3);
+        }
+        catch (IOException) { }
+        if (last.Length >= 3 && Directory.Exists(last[0])) root = last[0];
+        string backend = last.Length >= 3 ? last[1] : hw.Preferred;
         gpu.SelectedIndex = backend == "NVIDIA" ? 0 : backend == "AMD" ? 1 : 2;
-        var previous = Catalog.Models.FirstOrDefault(m => last.Length == 3 && m.Id == last[2]);
+        var previous = Catalog.Models.FirstOrDefault(m => last.Length >= 3 && m.Id == last[2]);
         var q4 = Catalog.Models.Single(m => m.IsQwen4);
         if (previous != null) models.SelectedItem = previous;
         else if (q4.Files.All(a => File.Exists(Path.Combine(Plan(q4).Models, a.Name)))) models.SelectedItem = q4;
@@ -131,16 +150,19 @@ internal sealed class MainWindow : Form
         gpu.SelectedIndexChanged += (s,e) => AutoSelect();
         models.SelectedIndexChanged += (s,e) => Describe();
         monitor.Tick += (s,e) => {
-            if (host != null && !host.Running) { ResetHost(); message.Text = "Serveur arrêté. Consulte server.log dans le dossier d’installation."; }
+            if (harness != null && !harness.Running) { ResetHost(); message.Text = "Le harnais Claude Code s’est arrêté."; }
+            else if (host != null && !host.Running) { ResetHost(); message.Text = "Serveur arrêté. Consulte server.log dans le dossier d’installation."; }
         };
         FormClosing += (s,e) => {
             if (work != null) { closing = true; work.Cancel(); e.Cancel = true; }
-            else { monitor.Stop(); host?.Dispose(); }
+            else { monitor.Stop(); harness?.Dispose(); host?.Dispose(); }
         };
         Describe();
+        if (code && claude.Enabled && Plan(Choice).Missing() == 0)
+            Shown += (s,e) => claude.PerformClick();
     }
 
-    Install Plan(Model m) => new Install(root, Backend, m, CancellationToken.None, null);
+    Install Plan(Model m) => new Install(root, Backend, m, CancellationToken.None, null, savedModels);
     long Free => new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace;
     void AutoSelect()
     {
@@ -170,12 +192,16 @@ internal sealed class MainWindow : Form
             details.ForeColor = tight ? Color.SaddleBrown : ink;
             go.Enabled = free >= plan.Required;
             long missing = plan.Missing();
-            go.Text = missing > 0 ? "Installer et lancer" : "Vérifier et lancer";
+            claude.Enabled = go.Enabled && Choice.SupportsCode;
+            claude.Text = missing > 0 ? "Installer et coder avec Claude Code" : "Coder avec Claude Code";
+            hint.Text = Choice.SupportsCode
+                ? "Claude Code installe le harnais et crée le raccourci « Code with Local AI ».\nWinGet installe Python et Claude Code si nécessaire."
+                : "Ce modèle est réservé à la discussion web. Pour coder avec Claude Code, choisis un modèle avec au moins 8 192 tokens.";
             message.Text = !go.Enabled ? "Espace insuffisant. Il faut " + Catalog.GB(plan.Required) + " libres." :
                 (missing > 0 ? "À télécharger avec le moteur · " + Catalog.GB(missing) : "Tous les fichiers sont présents.") +
                 (plan.Models.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase) ? "\nSource · Hugging Face et GitHub" : "\nPoids réutilisés depuis " + plan.Models);
         }
-        catch (Exception ex) { go.Enabled = false; message.Text = ex.Message; }
+        catch (Exception ex) { go.Enabled = claude.Enabled = false; message.Text = ex.Message; }
     }
 
     void Alert(string msg) => MessageBox.Show(this, msg, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -187,6 +213,8 @@ internal sealed class MainWindow : Form
     void ResetHost()
     {
         monitor.Stop();
+        harness?.Dispose();
+        harness = null;
         host?.Dispose();
         host = null;
         gpu.Enabled = models.Enabled = browse.Enabled = recommend.Enabled = true;
@@ -195,36 +223,89 @@ internal sealed class MainWindow : Form
         Describe();
     }
 
+    void SaveCodingSetup(Install plan)
+    {
+        Harness.InstallShortcut(home, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Application.ExecutablePath);
+        if (plan.Choice.IsQwen4) savedModels = plan.Models;
+        File.WriteAllLines(CodingSettings, new[] { root, Backend, plan.Choice.Id, savedModels ?? "" });
+    }
+
+    // Install the coding entry point for an already provisioned model without starting a GPU session.
+    void InstallCode()
+    {
+        var plan = new Install(root, Backend, Choice, CancellationToken.None, (s,n) => {}, savedModels);
+        if (!Choice.SupportsCode || plan.Missing() != 0) throw new InvalidOperationException("Installe d’abord un modèle compatible.");
+        plan.Prepare();
+        using (var local = new Harness(home, Choice)) local.Prepare(CancellationToken.None, (s,n) => {});
+        SaveCodingSetup(plan);
+    }
+
     async void Launch(object sender, EventArgs e)
     {
-        if (host != null) { OpenChat(); return; }
+        bool coding = sender == claude;
+        if (!coding && host != null) { OpenChat(); return; }
+        string project = null;
+        if (coding)
+        {
+            using (var dialog = new FolderBrowserDialog { Description = "Choose a project folder for Claude Code" })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                project = dialog.SelectedPath;
+            }
+        }
+        monitor.Stop();
         work = new CancellationTokenSource();
         var token = work.Token;
-        gpu.Enabled = models.Enabled = browse.Enabled = recommend.Enabled = go.Enabled = false;
+        gpu.Enabled = models.Enabled = browse.Enabled = recommend.Enabled = go.Enabled = claude.Enabled = false;
         stop.Enabled = true;
-        var plan = new Install(root, Backend, Choice, token, (msg, pct) =>
-            BeginInvoke(new Action(() => {
-                if (token.IsCancellationRequested || work == null) return;
-                message.Text = msg;
-                bar.Value = pct;
-            })));
+        Action<string,int> progress = (msg, pct) => BeginInvoke(new Action(() => {
+            if (token.IsCancellationRequested || work == null) return;
+            message.Text = msg;
+            bar.Value = pct;
+        }));
+        var plan = host?.Plan ?? new Install(root, Backend, Choice, token, progress, savedModels);
         try
         {
             Directory.CreateDirectory(home);
-            File.WriteAllLines(Settings, new[] { root, Backend, Choice.Id });
-            await Task.Run(() => plan.Prepare(), token);
-            host = new Host(plan);
-            message.Text = "Chargement de " + Choice.Title + "…";
-            bar.Style = ProgressBarStyle.Marquee;
-            await Task.Run(() => host.Start(token), token);
+            if (coding && harness == null)
+            {
+                harness = new Harness(home, plan.Choice);
+                await Task.Run(() => harness.Prepare(token, progress), token);
+            }
+            if (host == null)
+            {
+                File.WriteAllLines(Settings, new[] { root, Backend, plan.Choice.Id });
+                await Task.Run(() => plan.Prepare(), token);
+                host = new Host(plan);
+                message.Text = "Chargement de " + Choice.Title + "…";
+                bar.Style = ProgressBarStyle.Marquee;
+                await Task.Run(() => host.Start(token), token);
+            }
             token.ThrowIfCancellationRequested();
-            message.Text = "Modèle prêt · " + host.Url + "\nAPI locale · " + host.Url + "/v1";
-            go.Text = "Ouvrir la discussion";
+            if (coding)
+            {
+                if (!harness.Running)
+                {
+                    message.Text = "Démarrage du harnais Claude Code Local…";
+                    await Task.Run(() => harness.Start(host.Url, token), token);
+                    token.ThrowIfCancellationRequested();
+                    try { SaveCodingSetup(plan); }
+                    catch (Exception ex) { Alert("Impossible de sauvegarder le raccourci.\n" + ex.Message); }
+                }
+                Process.Start(harness.Claude(project)).Dispose();
+                message.Text = "Claude Code · " + Choice.Title + "\nHarnais local · " + harness.Url;
+            }
+            else
+            {
+                message.Text = "Modèle prêt · " + host.Url + "\nAPI locale · " + host.Url + "/v1";
+                OpenChat();
+            }
+            hint.Text = "Garde cette fenêtre ouverte pendant la session. Arrêter libère la mémoire et permet de changer de modèle.";
+            claude.Text = "Coder avec Claude Code";
             go.Enabled = true;
-            claude.Enabled = Choice.Context >= 8192;
+            claude.Enabled = Choice.SupportsCode;
             bar.Value = 100;
             monitor.Start();
-            OpenChat();
         }
         catch (Exception ex)
         {
