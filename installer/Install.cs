@@ -13,7 +13,9 @@ internal sealed class Install
     internal readonly string Root, Engine, Models, Backend;
     internal readonly Model Choice;
     internal string Server => Path.Combine(Engine, "llama-server.exe");
-    internal string ModelPath(int i) => Path.Combine(Models, Choice.Files[i].Name);
+    internal string ModelPath(int i) => Choice.Files.Length == 0 ? Choice.LocalFile : Path.Combine(Models, Choice.Files[i].Name);
+    internal bool HasWeights => Choice.Files.Length == 0 ? File.Exists(Choice.LocalFile) :
+        Choice.Files.All(f => Length(Path.Combine(Models, f.Name)) == f.Size);
     internal string Device = "none";
     internal bool Installed => File.Exists(Server) && File.Exists(Path.Combine(Engine, "ready"));
     readonly CancellationToken cancel;
@@ -27,12 +29,17 @@ internal sealed class Install
         cancel = token;
         status = progress;
         Engine = Path.Combine(root, Catalog.Build + "-" + backend);
+        if (choice.LocalFile != null)
+        {
+            Models = Path.GetDirectoryName(choice.LocalFile);
+            return;
+        }
         Models = Path.Combine(root, "models", choice.Id);
         if (!choice.IsQwen4) return;
         // Réutiliser les poids existants sans modifier l'installation PowerShell.
         foreach (string dir in new[] {
             Models,
-            savedModels ?? Models,
+            string.IsNullOrWhiteSpace(savedModels) ? Models : savedModels,
             Environment.ExpandEnvironmentVariables(@"%USERPROFILE%\AI\qwen4-local\model"),
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "qwen4-local", "model") })
             if (choice.Files.All(f => Length(Path.Combine(dir, f.Name)) == f.Size)) { Models = dir; break; }
@@ -78,7 +85,7 @@ internal sealed class Install
     {
         long start = Length(part);
         var req = (HttpWebRequest)WebRequest.Create(a.Url);
-        req.UserAgent = "QwenLocal/1.1";
+        req.UserAgent = "QwenLocal/1.2";
         req.Timeout = req.ReadWriteTimeout = 45000;
         if (start > 0) req.AddRange(start);
         using (cancel.Register(req.Abort))
@@ -184,8 +191,19 @@ internal sealed class Install
         return match.Groups[1].Value;
     }
 
+    internal void VerifyExisting()
+    {
+        cancel.ThrowIfCancellationRequested();
+        if (!HasWeights) throw new InvalidDataException("Poids absents ou incomplets. Vérifie le dossier du modèle.");
+        if (Choice.Files.Length == 0) Catalog.FromFile(Choice.LocalFile);
+        foreach (var a in Choice.Files)
+            if (!Verify(Path.Combine(Models, a.Name), a))
+                throw new InvalidDataException("SHA-256 incorrect. Fichier conservé sans modification.\n" + a.Name);
+    }
+
     internal void Prepare()
     {
+        if (Choice.LocalFile != null) VerifyExisting();
         if (new DriveInfo(Path.GetPathRoot(Root)).AvailableFreeSpace < Required)
             throw new IOException("Espace disque insuffisant. Prévoir " + Catalog.GB(Required) + " libres.");
         PrepareEngine();
@@ -206,6 +224,7 @@ internal sealed class Install
             break;
         }
         cancel.ThrowIfCancellationRequested();
+        if (Choice.LocalFile != null) return;
         Directory.CreateDirectory(Models);
         foreach (var a in Choice.Files) Fetch(Models, a);
     }

@@ -7,10 +7,28 @@ Cette variante communautaire de [Qwen4](https://huggingface.co/Qwen/Qwen4-35B-A3
 
 ## Utiliser l’application
 
-[Télécharger QwenLocal.exe pour Windows x64](https://github.com/LooperSalty/qwen-local-uncensored-claude-code/raw/refs/heads/main/QwenLocal.exe)
+[Télécharger QwenLocal.exe pour Windows x64](https://github.com/LooperSalty/qwen-local-uncensored-claude-code/releases/download/v1.2.0/QwenLocal.exe)
 
 Windows 10 ou 11 x64 avec .NET Framework 4.8 et un pilote graphique récent. L’EXE est non signé.
 Pour le mode code, prévois WinGet ou installe au préalable Python 3.10+ et [Claude Code natif](https://code.claude.com/docs/en/setup).
+
+### Mettre à jour un modèle déjà installé
+
+1. Ferme l’ancien lanceur et ouvre le nouvel EXE. Vérifie le modèle détecté. Si les poids sont sur un autre disque, sélectionne le dossier QwenLocal avec **Parcourir…**.
+2. Pour un modèle stocké ailleurs, clique sur **Choisir un fichier GGUF…** et sélectionne le fichier principal. Garde les trois fichiers Qwen4 ensemble.
+3. Clique sur **Mettre à jour le harnais Claude Code**. Le lanceur vérifie les poids du catalogue, installe le moteur et les dépendances manquantes, puis actualise le harnais et le raccourci sans charger le modèle.
+4. Clique sur **Coder avec Claude Code** pour choisir un projet ou ferme la fenêtre et utilise **Code with Local AI** sur le Bureau.
+
+La mise à jour conserve les poids et la configuration habituelle de Claude Code. Les modèles du catalogue sont contrôlés par SHA-256. Pour un modèle externe, le lanceur vérifie uniquement la signature de format GGUF et utilise directement le fichier choisi. Choisis un modèle de conversation de confiance, en un seul fichier, compatible avec llama.cpp et un contexte de 8 192 tokens. Un adaptateur ou un projecteur d’image seul ne suffit pas.
+
+Pour préparer le terminal depuis PowerShell sans lancer de session, utilise `.\QwenLocal.exe --install-code` avec le modèle détecté ou fournis un chemin explicite.
+
+```powershell
+$p = Start-Process .\QwenLocal.exe -ArgumentList '--install-code "D:\Mes IA\modele.gguf"' -Wait -PassThru
+$p.ExitCode  # 0 en cas de succès
+```
+
+### Première installation
 
 1. Ouvre **QwenLocal.exe**. Choisis l’accélération, un modèle avec au moins 8 192 tokens de contexte et un dossier d’installation.
 2. Clique sur **Installer et coder avec Claude Code** ou **Coder avec Claude Code**, puis sélectionne le dossier de ton projet.
@@ -20,7 +38,6 @@ Pour le mode code, prévois WinGet ou installe au préalable Python 3.10+ et [Cl
 Le raccourci pointe vers `%LOCALAPPDATA%\QwenLocal\QwenLocal.exe --code`. Tu peux déplacer le fichier téléchargé après installation.
 Le lanceur extrait les modules Python et leur licence dans `%LOCALAPPDATA%\QwenLocal\harness`.
 Il enregistre le choix du mode code dans `coding.txt`, indépendamment de la discussion web.
-Pour recréer le raccourci avec un modèle compatible déjà installé, exécute `.\QwenLocal.exe --install-code`.
 
 ### Fonctionnement du harnais
 
@@ -43,7 +60,7 @@ Les poids restent sur le disque après l’arrêt. Pour les retirer, ferme l’a
 
 ## Choix automatique
 
-Au premier lancement, l’application privilégie Qwen4 si ses fichiers sont déjà présents.
+L’application retrouve le dernier modèle compatible installé. À défaut, elle privilégie Qwen4 puis les autres modèles locaux du catalogue.
 Sinon, **Choix automatique** propose le dernier modèle du tableau compatible avec le budget mémoire et l’espace disque estimés.
 Le budget additionne la RAM disponible et la VRAM dédiée estimée, avec des réserves pour Windows et le pilote.
 La mémoire réellement utilisable dépend des logiciels ouverts et de la carte. Si le serveur échoue, consulte `server.log` et essaie un modèle plus petit.

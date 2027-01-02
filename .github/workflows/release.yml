@@ -1,0 +1,31 @@
+name: Publish Qwen Local for Windows
+on:
+  push:
+    branches: [main]
+    paths: [release/VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the tested executable and publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(tr -d '\r\n' < release/VERSION)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha256sum --check release/QwenLocal.exe.sha256
+          cp "release/$version.md" "$RUNNER_TEMP/notes.md"
+          printf '\n\nSHA-256 de `QwenLocal.exe`\n\n`%s`\n' "$(cut -d' ' -f1 release/QwenLocal.exe.sha256)" >> "$RUNNER_TEMP/notes.md"
+          gh release create "$version" QwenLocal.exe release/QwenLocal.exe.sha256 \
+            --target "$GITHUB_SHA" --title "Qwen Local $version - Windows x64" \
+            --notes-file "$RUNNER_TEMP/notes.md" --latest

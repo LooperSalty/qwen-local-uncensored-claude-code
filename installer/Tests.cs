@@ -40,6 +40,32 @@ internal static class Tests
         var sample = new Install(@"C:\Test space", "NVIDIA", q4, token, (s,n)=>{});
         using (var h = new Host(sample)) Check(h.Arguments(1234).Contains("--lora \"") && h.Arguments(1234).Contains("--host 127.0.0.1"), "LoRA and loopback");
         Check(models.Count(m => m.SupportsCode) == 8 && !models[1].SupportsCode && models[2].SupportsCode, "coding context");
+        Check(Catalog.Installed(models[3], m => true) == models[3], "keep installed selection");
+        Check(Catalog.Installed(null, m => m == models[3]) == models[3], "detect existing model without settings");
+        Check(Catalog.Installed(models[0], m => m == models[0]) == null, "skip web-only models");
+        WithTempFolder(home => {
+            string path = Path.Combine(home, "My local model.gguf");
+            File.WriteAllBytes(path, new byte[32]);
+            try { Catalog.FromFile(path); throw new Exception("invalid file accepted"); }
+            catch (InvalidDataException) { Check(true, "reject invalid GGUF"); }
+            byte[] data = Encoding.ASCII.GetBytes("GGUF" + new string('x', 32));
+            File.WriteAllBytes(path, data);
+            var local = new Install(home, "CPU", Catalog.FromFile(path), token, (s,n)=>{});
+            local.VerifyExisting();
+            Check(local.ModelPath(0) == path && File.ReadAllBytes(path).SequenceEqual(data) &&
+                local.Missing() == Catalog.Runtime("CPU").Sum(a => a.Size), "reuse external GGUF without copying");
+            var known = new Model("test", "test", 1, 8192, new Asset("https://example.org/model.gguf", 3,
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+            var plan = new Install(home, "CPU", known, token, (s,n)=>{});
+            Directory.CreateDirectory(plan.Models);
+            File.WriteAllText(plan.ModelPath(0) + ".part", "abc");
+            Check(!plan.HasWeights, "partial download is not an installation");
+            File.WriteAllText(plan.ModelPath(0), "abc");
+            plan.VerifyExisting();
+            File.WriteAllText(plan.ModelPath(0), "bad");
+            try { plan.VerifyExisting(); throw new Exception("invalid weights accepted"); }
+            catch (InvalidDataException) { Check(File.ReadAllText(plan.ModelPath(0)) == "bad", "preserve corrupt file without fetching"); }
+        });
         Check(new[] {"portable_server.py", "server.py", "LICENSE"}.All(
             name => typeof(Harness).Assembly.GetManifestResourceInfo(name) != null), "embedded harness");
         WithTempFolder(home => {

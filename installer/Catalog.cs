@@ -21,9 +21,21 @@ internal sealed class Model
     internal readonly string Id, Title;
     internal readonly int Budget, Context;
     internal readonly Asset[] Files;
+    internal readonly string LocalFile;
+    readonly long localSize;
     internal bool IsQwen4 => Id == "qwen4-35b-local";
     internal bool SupportsCode => Context >= 8192;
-    internal long Size => Files.Sum(f => f.Size);
+    internal long Size => Files.Length == 0 ? localSize : Files.Sum(f => f.Size);
+    internal Model(string file, Model known)
+    {
+        LocalFile = file;
+        localSize = new FileInfo(file).Length;
+        Id = known?.Id ?? "local-gguf";
+        Title = known?.Title ?? Path.GetFileNameWithoutExtension(file);
+        Files = known?.Files ?? Array.Empty<Asset>();
+        Context = known?.Context ?? 8192;
+        Budget = known?.Budget ?? (int)Math.Ceiling(localSize / (double)Catalog.GiB) + 2;
+    }
     internal Model(string id, string title, int budget, int context, params Asset[] files)
     {
         Id = id;
@@ -43,6 +55,25 @@ internal static class Catalog
     const string HF = "https://huggingface.co/";
     const string Q4 = HF + "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/dbc6fe05b1d4f517c2a7f166f092b7ff91c844fd/Qwen4-35B-A3B-Uncensored-";
     internal static string GB(long n) => (n / 1e9).ToString("0.00") + " Go";
+
+    internal static Model FromFile(string path)
+    {
+        string file = Path.GetFullPath(path);
+        string name = Path.GetFileName(file);
+        if (!name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("mmproj", StringComparison.OrdinalIgnoreCase) ||
+            name.IndexOf("lora", StringComparison.OrdinalIgnoreCase) >= 0)
+            throw new InvalidDataException("Sélectionne le modèle GGUF principal.");
+        using (var stream = File.OpenRead(file))
+        using (var reader = new BinaryReader(stream))
+            if (stream.Length < 24 || reader.ReadUInt32() != 0x46554747)
+                throw new InvalidDataException("En-tête GGUF introuvable.");
+        var known = Models.FirstOrDefault(m => m.Files.Any(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
+        if (known == null && System.Text.RegularExpressions.Regex.IsMatch(name, @"-\d{5}-of-\d{5}\.gguf$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            throw new InvalidDataException("Pour un modèle hors catalogue, choisis un GGUF en un seul fichier.");
+        if (known != null) file = Path.Combine(Path.GetDirectoryName(file), known.Files[0].Name);
+        return new Model(file, known);
+    }
 
     static Model Coder(string n, int budget, int context, string rev, long bytes, string hash)
     {
@@ -84,6 +115,13 @@ internal static class Catalog
             case "CPU": return new[] { new Asset(prefix + "cpu-x64.zip", 25741203, "5d91f747a77f5418ba825ec7f6b7a51c31fdbada720a51ad6ba3c3982525fbef") };
             default: throw new ArgumentException("Moteur inconnu.");
         }
+    }
+
+    internal static Model Installed(Model previous, Func<Model, bool> present)
+    {
+        if (previous != null && previous.SupportsCode && present(previous)) return previous;
+        return Models.FirstOrDefault(m => m.IsQwen4 && present(m)) ??
+               Models.LastOrDefault(m => m.SupportsCode && present(m));
     }
 
     internal static Model Recommend(double budget, Func<Model, bool> fitsDisk) =>
